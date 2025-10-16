@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DDoS Attack Visualisation</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            background: #0a0a0a;
+            width: 100%;
+            height: 100%;
+        }
+        .stat-card {
+            background-color: rgba(26, 26, 26, 0.8);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .control-button {
+            transition: all 0.2s ease-in-out;
+        }
+        .control-button:hover:not(:disabled) {
+            transform: translateY(-2px);
+        }
+        .control-button:disabled {
+            cursor: not-allowed;
+            opacity: 0.5;
+        }
+        .control-button.start {
+            background-color: #22c55e; /* green-500 */
+            box-shadow: 0 4px 14px 0 rgba(34, 197, 94, 0.39);
+        }
+        .control-button.start:hover:not(:disabled) {
+            background-color: #16a34a; /* green-600 */
+        }
+        .control-button.stop {
+            background-color: #ef4444; /* red-500 */
+            box-shadow: 0 4px 14px 0 rgba(239, 68, 68, 0.39);
+        }
+        .control-button.stop:hover:not(:disabled) {
+            background-color: #dc2626; /* red-600 */
+        }
+         .control-button.add {
+            background-color: #3b82f6; /* blue-500 */
+            box-shadow: 0 4px 14px 0 rgba(59, 130, 246, 0.39);
+        }
+        .control-button.add:hover:not(:disabled) {
+            background-color: #2563eb; /* blue-600 */
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white antialiased">
+
+    <div class="relative w-screen h-screen">
+        <canvas id="attackCanvas"></canvas>
+
+        <div class="absolute top-0 left-0 w-full p-4 md:p-8 flex flex-col md:flex-row justify-between items-start z-10 pointer-events-none">
+            <!-- Left Side: Title and Description -->
+            <div class="max-w-md">
+                <h1 class="text-xl md:text-2xl font-bold text-white">DDoS Carpet Bombing Visualisation</h1>
+            </div>
+
+            <!-- Right Side: Stats -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-4 mt-4 md:mt-0 w-full md:w-auto">
+                 <div class="stat-card rounded-lg p-3 md:p-4 text-center">
+                    <p class="text-xs md:text-sm text-gray-400">Botnet Size</p>
+                    <p id="botnetStat" class="text-lg md:text-2xl font-bold text-white">0</p>
+                </div>
+                <div class="stat-card rounded-lg p-3 md:p-4 text-center">
+                    <p class="text-xs md:text-sm text-gray-400">Traffic</p>
+                    <p id="trafficStat" class="text-lg md:text-2xl font-bold text-cyan-400">0.0 Tbps</p>
+                </div>
+                <div class="stat-card rounded-lg p-3 md:p-4 text-center">
+                    <p class="text-xs md:text-sm text-gray-400">Packet Rate</p>
+                    <p id="ppsStat" class="text-lg md:text-2xl font-bold text-fuchsia-400">0.0 Bpps</p>
+                </div>
+                <div class="stat-card rounded-lg p-3 md:p-4 text-center">
+                    <p class="text-xs md:text-sm text-gray-400">Ports Targeted/sec</p>
+                    <p id="portsStat" class="text-lg md:text-2xl font-bold text-amber-400">0</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom Center: Controls -->
+        <div class="absolute bottom-0 left-1/2 -translate-x-1/2 p-4 z-10">
+            <div id="controls" class="flex items-center gap-4">
+                <button id="startButton" class="control-button start text-white font-bold py-3 px-6 rounded-lg shadow-lg">
+                    Start Attack
+                </button>
+                <button id="stopButton" class="control-button stop text-white font-bold py-3 px-6 rounded-lg shadow-lg" style="display: none;">
+                    Stop Attack
+                </button>
+                <button id="addBotsButton" class="control-button add text-white font-bold py-3 px-6 rounded-lg shadow-lg" disabled>
+                    +50,000 Bots
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // <!-- DOM Element References -->
+            const canvas = document.getElementById('attackCanvas');
+            const ctx = canvas.getContext('2d');
+            const startButton = document.getElementById('startButton');
+            const stopButton = document.getElementById('stopButton');
+            const addBotsButton = document.getElementById('addBotsButton');
+            const trafficStat = document.getElementById('trafficStat');
+            const ppsStat = document.getElementById('ppsStat');
+            const portsStat = document.getElementById('portsStat');
+            const botnetStat = document.getElementById('botnetStat');
+            
+            // <!-- Simulation state and parameters -->
+            let animationFrameId;
+            let isAttacking = false;
+            let devices = [];
+            let packets = [];
+            let impacts = [];
+            const MAX_VISUAL_DEVICES = 250; 
+            const PACKET_SPAWN_RATE = 20; 
+            const MAX_PACKETS = 2000;
+            const MAX_IMPACTS = 100;
+
+            // <!-- Botnet Parameters -->
+            const MAX_BOTS = 404000;
+            const INITIAL_BOTS = 50000;
+            const BOT_INCREMENT = 50000;
+            let currentBots = 0;
+            
+            // <!-- Animated stat variables -->
+            let displayedCpu = 0, targetCpu = 0;
+            let displayedBots = 0, targetBots = 0;
+            let displayedTbps = 0, targetTbps = 0;
+            let displayedBpps = 0, targetBpps = 0;
+            let displayedPorts = 0, targetPorts = 0;
+            
+            let target;
+
+            function resizeCanvas() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+                target = {
+                    x: canvas.width / 2,
+                    y: canvas.height / 2,
+                    radius: Math.min(canvas.width, canvas.height) * 0.05,
+                    portRingRadius: Math.min(canvas.width, canvas.height) * 0.07
+                };
+            }
+
+            class Device {
+                constructor() {
+                    this.angle = Math.random() * Math.PI * 2;
+                    this.radius = Math.random() * 2 + 1;
+                    this.updatePosition();
+                }
+                updatePosition() {
+                    const r = Math.min(canvas.width / 2, canvas.height / 2) - this.radius - 20;
+                    this.x = canvas.width / 2 + r * Math.cos(this.angle);
+                    this.y = canvas.height / 2 + r * Math.sin(this.angle);
+                }
+                draw() {
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                    ctx.fillStyle = 'rgba(239, 68, 68, 0.7)';
+                    ctx.fill();
+                }
+            }
+            
+            class Packet {
+                constructor(startX, startY) {
+                    this.x = startX;
+                    this.y = startY;
+                    this.size = Math.random() * 1.5 + 1;
+                    const angle = Math.atan2(target.y - this.y, target.x - this.x);
+                    const speed = Math.random() * 2 + 2;
+                    this.vx = Math.cos(angle) * speed;
+                    this.vy = Math.sin(angle) * speed;
+                    this.destinationPort = Math.floor(Math.random() * 65535);
+                }
+                update() { this.x += this.vx; this.y += this.vy; }
+                draw() {
+                    ctx.fillStyle = 'rgba(248, 113, 113, 0.8)';
+                    ctx.fillRect(this.x, this.y, this.size, this.size);
+                }
+            }
+
+            class Impact {
+                constructor(port) {
+                    this.port = port;
+                    this.angle = (this.port / 65535) * Math.PI * 2;
+                    this.life = 1.0; 
+                    this.radius = target.portRingRadius;
+                }
+                update() { this.life -= 0.05; }
+                draw() {
+                    const x = target.x + this.radius * Math.cos(this.angle);
+                    const y = target.y + this.radius * Math.sin(this.angle);
+                    ctx.beginPath();
+                    ctx.arc(x, y, Math.max(0, this.life * 4), 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(250, 204, 21, ${this.life})`;
+                    ctx.fill();
+                }
+            }
+
+            function initializeSimulation() {
+                resizeCanvas();
+                devices = [];
+                for (let i = 0; i < MAX_VISUAL_DEVICES; i++) {
+                    devices.push(new Device());
+                }
+            }
+            
+            // <!-- Sets the target values for stats based on current bot count -->
+            function updateTargets() {
+                const attackIntensity = currentBots / MAX_BOTS;
+                const peakTbps = 22.2;
+                const peakBpps = 10.6;
+                const peakPorts = 31000;
+
+                targetBots = currentBots;
+                targetCpu = Math.floor(attackIntensity * 100);
+                targetTbps = peakTbps * attackIntensity;
+                targetBpps = peakBpps * attackIntensity;
+                targetPorts = Math.floor(peakPorts * attackIntensity);
+            }
+
+            function startAttack() {
+                if (isAttacking) return;
+                isAttacking = true;
+                packets = [];
+                impacts = [];
+                currentBots = INITIAL_BOTS;
+                updateTargets();
+                
+                startButton.style.display = 'none';
+                stopButton.style.display = 'block';
+                addBotsButton.disabled = false;
+                
+                if (!animationFrameId) {
+                    animationFrameId = requestAnimationFrame(animate);
+                }
+            }
+
+            function stopAttack() {
+                if (!isAttacking) return;
+                isAttacking = false;
+                
+                // Set all targets to 0 for graceful shutdown animation
+                currentBots = 0;
+                updateTargets();
+                
+                startButton.style.display = 'block';
+                stopButton.style.display = 'none';
+                addBotsButton.disabled = true;
+            }
+            
+            function drawServer(cpu) {
+                const serverWidth = target.radius * 2;
+                const serverHeight = serverWidth * 0.5; 
+                const x = target.x - serverWidth / 2;
+                const y = target.y - serverHeight / 2;
+                const cornerRadius = 8;
+                
+                // Server color turns red at 80% CPU
+                const displayHealth = Math.max(0, (100 - cpu - 20) / 80);
+                const healthColor = `rgb(${255 * (1 - displayHealth)}, ${255 * displayHealth}, 0)`;
+                const chassisColor = '#374151';
+                const ringColor = `rgba(0, 255, 255, ${0.2 + displayHealth * 0.8})`;
+
+                // Server Chassis
+                ctx.fillStyle = chassisColor;
+                ctx.strokeStyle = `rgba(156, 163, 175, ${0.5 + displayHealth * 0.5})`;
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(x + cornerRadius, y);
+                ctx.lineTo(x + serverWidth - cornerRadius, y);
+                ctx.quadraticCurveTo(x + serverWidth, y, x + serverWidth, y + cornerRadius);
+                ctx.lineTo(x + serverWidth, y + serverHeight - cornerRadius);
+                ctx.quadraticCurveTo(x + serverWidth, y + serverHeight, x + serverWidth - cornerRadius, y + serverHeight);
+                ctx.lineTo(x + cornerRadius, y + serverHeight);
+                ctx.quadraticCurveTo(x, y + serverHeight, x, y + serverHeight - cornerRadius);
+                ctx.lineTo(x, y + cornerRadius);
+                ctx.quadraticCurveTo(x, y, x + cornerRadius, y);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+
+                // Drive bays
+                const bayWidth = serverWidth * 0.6;
+                const bayX = x + (serverWidth - bayWidth) / 2;
+                ctx.fillStyle = 'rgba(17, 24, 39, 0.5)';
+                ctx.fillRect(bayX, y + 8, bayWidth, serverHeight - 16);
+
+                // CPU Text
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+                ctx.font = `bold ${Math.max(10, serverHeight * 0.35)}px Inter`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(`CPU: ${cpu}%`, target.x, y + serverHeight / 2);
+
+                // Indicator Lights
+                ctx.fillStyle = healthColor;
+                ctx.shadowColor = healthColor;
+                ctx.shadowBlur = 10;
+                ctx.beginPath();
+                ctx.arc(x + 15, y + serverHeight / 2, 4, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = '#3b82f6';
+                ctx.fillRect(x + serverWidth - 20, y + 12, 5, 2);
+                ctx.fillStyle = '#a855f7';
+                ctx.fillRect(x + serverWidth - 20, y + serverHeight - 14, 5, 2);
+
+                // Port Ring
+                ctx.beginPath();
+                ctx.arc(target.x, target.y, target.portRingRadius, 0, Math.PI * 2);
+                ctx.strokeStyle = ringColor;
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+            }
+
+            function addBots() {
+                if (!isAttacking) return;
+                currentBots = Math.min(MAX_BOTS, currentBots + BOT_INCREMENT);
+                updateTargets();
+                if (currentBots >= MAX_BOTS) {
+                    addBotsButton.disabled = true;
+                }
+            }
+
+            function drawInitialState() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                // Do not draw devices when the simulation is idle.
+                drawServer(0);
+            }
+            
+            function animate() {
+                // Stop animating when idle
+                if (!isAttacking && Math.floor(displayedCpu) === 0 && Math.floor(displayedBots) === 0) {
+                    animationFrameId = null;
+                    drawInitialState();
+                    return;
+                }
+
+                // Smoothly animate displayed values towards target values (Lerp)
+                const lerpFactor = 0.05;
+                displayedCpu += (targetCpu - displayedCpu) * lerpFactor;
+                displayedBots += (targetBots - displayedBots) * lerpFactor;
+                displayedTbps += (targetTbps - displayedTbps) * lerpFactor;
+                displayedBpps += (targetBpps - displayedBpps) * lerpFactor;
+                displayedPorts += (targetPorts - displayedPorts) * lerpFactor;
+                
+                // Clear canvas for new frame
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                
+                const numDevicesToDraw = Math.min(MAX_VISUAL_DEVICES, 50 + Math.floor((displayedBots / MAX_BOTS) * (MAX_VISUAL_DEVICES - 50)));
+                const attackIntensity = displayedBots / MAX_BOTS;
+
+                // Only run attack logic if attacking
+                if(isAttacking) {
+                    const currentSpawnRate = Math.max(1, Math.ceil(PACKET_SPAWN_RATE * attackIntensity * 5));
+                    if (numDevicesToDraw > 0) {
+                        for (let i = 0; i < currentSpawnRate; i++) {
+                            if (packets.length < MAX_PACKETS) {
+                                const device = devices[Math.floor(Math.random() * numDevicesToDraw)];
+                                packets.push(new Packet(device.x, device.y));
+                            }
+                        }
+                    }
+                }
+                
+                for (let i = packets.length - 1; i >= 0; i--) {
+                    const p = packets[i];
+                    p.update();
+                    p.draw();
+                    const dx = p.x - target.x;
+                    const dy = p.y - target.y;
+                    if (Math.sqrt(dx * dx + dy * dy) < target.portRingRadius) {
+                        if (impacts.length < MAX_IMPACTS) impacts.push(new Impact(p.destinationPort));
+                        packets.splice(i, 1);
+                    }
+                }
+
+                for (let i = impacts.length - 1; i >= 0; i--) {
+                    const impact = impacts[i];
+                    impact.update();
+                    impact.draw();
+                    if (impact.life <= 0) impacts.splice(i, 1);
+                }
+
+                for (let i = 0; i < numDevicesToDraw; i++) {
+                    devices[i].draw();
+                }
+
+                drawServer(Math.floor(displayedCpu));
+                
+                // Update on-screen statistics from animated values
+                botnetStat.textContent = Math.floor(displayedBots).toLocaleString();
+                trafficStat.textContent = displayedTbps.toFixed(1) + ' Tbps';
+                ppsStat.textContent = displayedBpps.toFixed(1) + ' Bpps';
+                portsStat.textContent = Math.floor(displayedPorts).toLocaleString();
+                
+                animationFrameId = requestAnimationFrame(animate);
+            }
+
+            // <!-- Event Listeners -->
+            window.addEventListener('resize', () => {
+                initializeSimulation();
+                devices.forEach(d => d.updatePosition());
+                drawInitialState();
+            });
+            startButton.addEventListener('click', startAttack);
+            stopButton.addEventListener('click', stopAttack);
+            addBotsButton.addEventListener('click', addBots);
+
+            // <!-- Initial setup -->
+            initializeSimulation();
+            drawInitialState();
+        });
+    </script>
+</body>
+</html>
+
+
